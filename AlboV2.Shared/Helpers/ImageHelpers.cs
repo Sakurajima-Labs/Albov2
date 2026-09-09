@@ -11,6 +11,6 @@ public static class ImageHelpers
 
     private static int GetRandomNumber()
     {
-        return Random.Shared.Next(1, 7);
+        return Random.Shared.Next(1, 8);
     }
 }
