@@ -109,7 +109,7 @@ public class DateTimeHelperServiceTests
     [Theory]
     [Trait("Category", "Integration")]
     [InlineData("2026-01-01", "Australia/Sydney", true)]   // New Year's Day  (national)
-    [InlineData("2026-04-25", "Australia/Sydney", true)]   // ANZAC Day       (national)
+    [InlineData("2026-04-03", "Australia/Sydney", true)]   // Good Friday     (national)
     [InlineData("2026-12-25", "Australia/Sydney", true)]   // Christmas Day   (national)
     [InlineData("2026-12-28", "Australia/Sydney", true)]   // Boxing Day      (national, observed Mon 28 Dec because 26 Dec falls on Sat)
     [InlineData("2026-07-15", "Australia/Sydney", false)]  // Regular weekday (no holiday)
@@ -130,9 +130,12 @@ public class DateTimeHelperServiceTests
 
     [Theory]
     [Trait("Category", "Integration")]
-    // Melbourne Cup Day (first Tuesday of November) is a VIC-only public holiday
+    // Melbourne Cup Day (first Tuesday of November) is a VIC-only public holiday;
+    // ANZAC Day 2026 falls on Sat 25 Apr — observed Mon 27 Apr in NSW/ACT/WA, Sat 25 Apr in VIC/SA/TAS/NT/QLD
     [InlineData("2026-11-03", "Australia/Melbourne", true)]   // Melbourne Cup Day — VIC only
     [InlineData("2026-11-03", "Australia/Sydney", false)]     // Not a public holiday in NSW
+    [InlineData("2026-04-27", "Australia/Sydney", true)]      // ANZAC Day observed Mon 27 Apr in NSW
+    [InlineData("2026-04-25", "Australia/Melbourne", true)]   // ANZAC Day observed Sat 25 Apr in VIC
     public async Task IsDatePublicHoliday_WithStateSpecificHoliday_ReturnsExpectedResult(
         string dateString, string timezone, bool expected)
     {
