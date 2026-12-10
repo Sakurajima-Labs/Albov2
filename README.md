@@ -56,6 +56,6 @@ docker run \
   --name albov2-bot \
   albov2
 ```
-- Can also pull the latest image directly via ```ghcr.io/peekaey/albov2:latest```
+- Can also pull the latest image directly via ```ghcr.io/sakurajima-labs/albov2:latest```
 
 Made with Netcord & Nager

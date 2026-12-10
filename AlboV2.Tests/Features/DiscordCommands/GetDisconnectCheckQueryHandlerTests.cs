@@ -1,4 +1,5 @@
 using AlboV2.Features.DiscordCommands;
+using AlboV2.Shared.Helpers;
 
 namespace AlboV2.Tests.Features.DiscordCommands;
 
@@ -20,7 +21,7 @@ public class GetDisconnectCheckQueryHandlerTests : IDisposable
         // Arrange
         Directory.CreateDirectory(_targetDirectory);
 
-        for (int i = 1; i <= 6; i++)
+        for (int i = 1; i <= ImageHelpers.AlboClipCount; i++)
         {
             string filePath = Path.Combine(_targetDirectory, $"albo{i}.mov");
             await File.WriteAllBytesAsync(filePath, new byte[] { 0x00, 0x00 });
