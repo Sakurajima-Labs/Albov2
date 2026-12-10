@@ -5,6 +5,9 @@ on:
     branches: [ "main" ]
   pull_request:
     branches: [ "main" ]
+  schedule:
+    # Weekly rebuild every Sunday at 03:00 UTC to pick up .NET base image security patches
+    - cron: "0 3 * * 0"
   workflow_dispatch:
 
 concurrency:
@@ -79,6 +82,78 @@ jobs:
           --logger "trx;LogFileName=test-results.trx"
           --collect:"XPlat Code Coverage"
 
+      - name: Publish test and coverage summary
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import glob
+          import os
+          import xml.etree.ElementTree as ET
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if not summary_path:
+              raise SystemExit(0)
+
+          lines = ["## .NET Test & Coverage Summary\n"]
+
+          trx_path = "./TestResults/test-results.trx"
+          if os.path.exists(trx_path):
+              ns = {"t": "http://microsoft.com/schemas/VisualStudio/TeamTest/2010"}
+              root = ET.parse(trx_path).getroot()
+              counters = root.find(".//t:Counters", ns)
+              if counters is not None:
+                  total = int(counters.attrib.get("total", 0))
+                  passed = int(counters.attrib.get("passed", 0))
+                  failed = int(counters.attrib.get("failed", 0))
+                  skipped = total - passed - failed
+                  status = "Passed" if failed == 0 else "Failed"
+                  lines.append(f"**Status:** {status}\n")
+                  lines.append("| Total | Passed | Failed | Skipped |")
+                  lines.append("| :---: | :---: | :---: | :---: |")
+                  lines.append(f"| {total} | {passed} | {failed} | {skipped} |\n")
+
+              failures = [
+                  r for r in root.findall(".//t:UnitTestResult", ns)
+                  if r.attrib.get("outcome") == "Failed"
+              ]
+              if failures:
+                  lines.append("### Failed Tests\n")
+                  for f in failures:
+                      name = f.attrib.get("testName", "Unknown")
+                      msg_el = f.find(".//t:Message", ns)
+                      msg = (msg_el.text or "").strip().splitlines()[0] if msg_el is not None and msg_el.text else ""
+                      lines.append(f"- `{name}`: {msg}")
+                  lines.append("")
+          else:
+              lines.append("_No TRX test results found._\n")
+
+          cov_files = sorted(glob.glob("./TestResults/**/coverage.cobertura.xml", recursive=True), key=len)
+          if cov_files:
+              root = ET.parse(cov_files[0]).getroot()
+              line_rate = float(root.attrib.get("line-rate", 0)) * 100
+              branch_rate = float(root.attrib.get("branch-rate", 0)) * 100
+              lines_cov = root.attrib.get("lines-covered", "0")
+              lines_val = root.attrib.get("lines-valid", "0")
+              branches_cov = root.attrib.get("branches-covered", "0")
+              branches_val = root.attrib.get("branches-valid", "0")
+
+              lines.append("### Code Coverage\n")
+              lines.append("| Assembly | Line Coverage | Branch Coverage |")
+              lines.append("| :--- | :---: | :---: |")
+              for pkg in root.findall("./packages/package"):
+                  pkg_name = pkg.attrib.get("name", "Unknown")
+                  pkg_line = float(pkg.attrib.get("line-rate", 0)) * 100
+                  pkg_branch = float(pkg.attrib.get("branch-rate", 0)) * 100
+                  lines.append(f"| `{pkg_name}` | {pkg_line:.1f}% | {pkg_branch:.1f}% |")
+              lines.append(
+                  f"| **Total** | **{line_rate:.1f}%** ({lines_cov}/{lines_val}) "
+                  f"| **{branch_rate:.1f}%** ({branches_cov}/{branches_val}) |\n"
+              )
+
+          with open(summary_path, "a", encoding="utf-8") as fh:
+              fh.write("\n".join(lines) + "\n")
+          PY
+
       - name: Upload test results and coverage
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -96,6 +171,7 @@ jobs:
     permissions:
       contents: read
       packages: write
+      security-events: write
 
     steps:
       - name: Checkout repository
@@ -127,11 +203,13 @@ jobs:
             org.opencontainers.image.version=${{ needs.dotnet.outputs.version }}
 
       - name: Build and push Docker image
+        id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: ./Dockerfile
           platforms: linux/amd64,linux/arm64
+          pull: true
           push: ${{ github.event_name != 'pull_request' }}
           build-args: |
             APP_VERSION=${{ needs.dotnet.outputs.version }}
@@ -143,3 +221,57 @@ jobs:
           sbom: ${{ github.event_name != 'pull_request' }}
           cache-from: type=gha,scope=build-image
           cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,scope=build-image,mode=max' || '' }}
+
+      - name: Resolve pushed image digest reference
+        if: github.event_name != 'pull_request'
+        id: image
+        run: |
+          IMAGE_NAME="$(echo "ghcr.io/${{ github.repository }}" | tr '[:upper:]' '[:lower:]')"
+          echo "ref=${IMAGE_NAME}@${{ steps.build.outputs.digest }}" >> "$GITHUB_OUTPUT"
+
+      - name: Scan container image with Trivy (SARIF)
+        if: github.event_name != 'pull_request'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: ${{ steps.image.outputs.ref }}
+          format: sarif
+          output: trivy-results.sarif
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+
+      - name: Scan container image with Trivy (Summary)
+        if: github.event_name != 'pull_request'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: ${{ steps.image.outputs.ref }}
+          format: table
+          output: trivy-report.txt
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          skip-setup-trivy: true
+
+      - name: Publish Trivy summary
+        if: github.event_name != 'pull_request'
+        run: |
+          {
+            echo "## Trivy Container Vulnerability Scan"
+            echo ""
+            echo "Image: \`${{ steps.image.outputs.ref }}\`"
+            echo ""
+            if [ -s trivy-report.txt ]; then
+              echo '```'
+              cat trivy-report.txt
+              echo '```'
+            else
+              echo "No fixable HIGH or CRITICAL vulnerabilities detected."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Trivy SARIF to GitHub Security
+        if: github.event_name != 'pull_request' && github.event.repository.private == false
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          sarif_file: trivy-results.sarif
+          category: trivy-container-scan
