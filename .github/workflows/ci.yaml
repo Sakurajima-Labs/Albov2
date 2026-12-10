@@ -82,78 +82,6 @@ jobs:
           --logger "trx;LogFileName=test-results.trx"
           --collect:"XPlat Code Coverage"
 
-      - name: Publish test and coverage summary
-        if: always()
-        run: |
-          python3 - <<'PY'
-          import glob
-          import os
-          import xml.etree.ElementTree as ET
-
-          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
-          if not summary_path:
-              raise SystemExit(0)
-
-          lines = ["## .NET Test & Coverage Summary\n"]
-
-          trx_path = "./TestResults/test-results.trx"
-          if os.path.exists(trx_path):
-              ns = {"t": "http://microsoft.com/schemas/VisualStudio/TeamTest/2010"}
-              root = ET.parse(trx_path).getroot()
-              counters = root.find(".//t:Counters", ns)
-              if counters is not None:
-                  total = int(counters.attrib.get("total", 0))
-                  passed = int(counters.attrib.get("passed", 0))
-                  failed = int(counters.attrib.get("failed", 0))
-                  skipped = total - passed - failed
-                  status = "Passed" if failed == 0 else "Failed"
-                  lines.append(f"**Status:** {status}\n")
-                  lines.append("| Total | Passed | Failed | Skipped |")
-                  lines.append("| :---: | :---: | :---: | :---: |")
-                  lines.append(f"| {total} | {passed} | {failed} | {skipped} |\n")
-
-              failures = [
-                  r for r in root.findall(".//t:UnitTestResult", ns)
-                  if r.attrib.get("outcome") == "Failed"
-              ]
-              if failures:
-                  lines.append("### Failed Tests\n")
-                  for f in failures:
-                      name = f.attrib.get("testName", "Unknown")
-                      msg_el = f.find(".//t:Message", ns)
-                      msg = (msg_el.text or "").strip().splitlines()[0] if msg_el is not None and msg_el.text else ""
-                      lines.append(f"- `{name}`: {msg}")
-                  lines.append("")
-          else:
-              lines.append("_No TRX test results found._\n")
-
-          cov_files = sorted(glob.glob("./TestResults/**/coverage.cobertura.xml", recursive=True), key=len)
-          if cov_files:
-              root = ET.parse(cov_files[0]).getroot()
-              line_rate = float(root.attrib.get("line-rate", 0)) * 100
-              branch_rate = float(root.attrib.get("branch-rate", 0)) * 100
-              lines_cov = root.attrib.get("lines-covered", "0")
-              lines_val = root.attrib.get("lines-valid", "0")
-              branches_cov = root.attrib.get("branches-covered", "0")
-              branches_val = root.attrib.get("branches-valid", "0")
-
-              lines.append("### Code Coverage\n")
-              lines.append("| Assembly | Line Coverage | Branch Coverage |")
-              lines.append("| :--- | :---: | :---: |")
-              for pkg in root.findall("./packages/package"):
-                  pkg_name = pkg.attrib.get("name", "Unknown")
-                  pkg_line = float(pkg.attrib.get("line-rate", 0)) * 100
-                  pkg_branch = float(pkg.attrib.get("branch-rate", 0)) * 100
-                  lines.append(f"| `{pkg_name}` | {pkg_line:.1f}% | {pkg_branch:.1f}% |")
-              lines.append(
-                  f"| **Total** | **{line_rate:.1f}%** ({lines_cov}/{lines_val}) "
-                  f"| **{branch_rate:.1f}%** ({branches_cov}/{branches_val}) |\n"
-              )
-
-          with open(summary_path, "a", encoding="utf-8") as fh:
-              fh.write("\n".join(lines) + "\n")
-          PY
-
       - name: Upload test results and coverage
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -164,7 +92,7 @@ jobs:
           retention-days: 14
 
   docker:
-    name: Build & Push Docker Image
+    name: ${{ github.event_name == 'pull_request' && 'Docker Build (PR Dry Run)' || 'Build & Push Docker Image' }}
     needs: dotnet
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -202,7 +130,7 @@ jobs:
           labels: |
             org.opencontainers.image.version=${{ needs.dotnet.outputs.version }}
 
-      - name: Build and push Docker image
+      - name: ${{ github.event_name == 'pull_request' && 'Build Docker image (dry run)' || 'Build and push Docker image' }}
         id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
