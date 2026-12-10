@@ -1,11 +1,11 @@
-﻿ARG BUILDPLATFORM=linux/amd64
+ARG BUILDPLATFORM=linux/amd64
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS base
 USER $APP_UID
 WORKDIR /app
 EXPOSE 5033
 
-FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0 AS publish
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:11.0 AS publish
 ARG BUILD_CONFIGURATION=Release
 ARG TARGETARCH
 WORKDIR /src
